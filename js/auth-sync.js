@@ -19,21 +19,87 @@
       }
     : { url: '', anonKey: '' };
 
+  // 纯 JS 标准 SHA-256（兼容 file://、所有浏览器，保证不同设备对中文/英文用户名映射完全一致）
+  function sha256Hex(str) {
+    const bytes = new TextEncoder().encode(String(str));
+    const K = [
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+      0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+      0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+      0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+    ];
+    let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+    let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+
+    const bitLen = bytes.length * 8;
+    const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
+    const padded = new Uint8Array(paddedLen);
+    padded.set(bytes);
+    padded[bytes.length] = 0x80;
+    const dv = new DataView(padded.buffer);
+    dv.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+    dv.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+    const W = new Uint32Array(64);
+    for (let i = 0; i < paddedLen; i += 64) {
+      for (let t = 0; t < 16; t++) W[t] = dv.getUint32(i + t * 4, false);
+      for (let t = 16; t < 64; t++) {
+        const s0 = ((W[t - 15] >>> 7) | (W[t - 15] << 25)) ^ ((W[t - 15] >>> 18) | (W[t - 15] << 14)) ^ (W[t - 15] >>> 3);
+        const s1 = ((W[t - 2] >>> 17) | (W[t - 2] << 15)) ^ ((W[t - 2] >>> 19) | (W[t - 2] << 13)) ^ (W[t - 2] >>> 10);
+        W[t] = (W[t - 16] + s0 + W[t - 7] + s1) >>> 0;
+      }
+      let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+      for (let t = 0; t < 64; t++) {
+        const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+        const ch = (e & f) ^ (~e & g);
+        const temp1 = (h + S1 + ch + K[t] + W[t]) >>> 0;
+        const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const temp2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + temp1) >>> 0;
+        d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+      }
+      h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+      h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+    }
+    return [h0, h1, h2, h3, h4, h5, h6, h7].map(v => v.toString(16).padStart(8, '0')).join('');
+  }
+
+  // 将用户名（支持中文/英文/数字）稳定映射为内部账号标识
+  function usernameToInternalEmail(username) {
+    const clean = String(username || '').trim();
+    if (clean.includes('@')) return clean.toLowerCase();
+    return 'u_' + sha256Hex(clean.toLowerCase()).slice(0, 32) + '@mojuan.app';
+  }
+
+  function friendlyAuthError(rawMsg) {
+    const m = String(rawMsg || '');
+    const low = m.toLowerCase();
+    if (low.includes('invalid login credentials')) {
+      return '用户名或密码错误，请检查后重试';
+    }
+    if (low.includes('user already registered') || low.includes('already been registered')) {
+      return '该用户名已被注册，请直接点击「登录」或换一个名字';
+    }
+    if (low.includes('rate limit') || low.includes('over_email_send_rate_limit')) {
+      return '触发了 Supabase 邮件发送限额：请先在 Supabase 控制台 Authentication → Providers → Email 中关闭「Confirm email」，保存后即可免邮箱直接注册登录。';
+    }
+    if (low.includes('email not confirmed')) {
+      return '账号尚未确认：请在 Supabase 控制台关闭 Email 的「Confirm email」后重新注册，或在 Users 列表确认该用户。';
+    }
+    if (low.includes('password should be at least')) {
+      return '密码长度至少需要 6 位';
+    }
+    return m || '请求失败，请稍后重试';
+  }
+
   // 轻量前端密码摘要（仅用于本地多账号校验）
   async function hashPassword(password) {
-    const text = 'mojuan_salt_2026_' + String(password || '');
-    if (global.crypto && global.crypto.subtle) {
-      const buf = new TextEncoder().encode(text);
-      const hashBuf = await global.crypto.subtle.digest('SHA-256', buf);
-      return Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
-    }
-    // 降级哈希（非安全上下文 file:// 部分旧浏览器兼容）
-    let h = 2166136261;
-    for (let i = 0; i < text.length; i++) {
-      h ^= text.charCodeAt(i);
-      h = Math.imul(h, 16777619);
-    }
-    return 'fnv_' + (h >>> 0).toString(16);
+    return sha256Hex('mojuan_salt_2026_' + String(password || ''));
   }
 
   function getCloudConfig() {
@@ -181,19 +247,26 @@
 
     if (!res.ok) {
       const msg = (json && (json.error_description || json.msg || json.message || json.error)) || ('HTTP ' + res.status);
-      throw new Error(msg);
+      throw new Error(friendlyAuthError(msg));
     }
     return json;
   }
 
-  async function registerCloudAccount(email, password) {
-    const cleanEmail = String(email || '').trim();
-    if (!cleanEmail.includes('@')) throw new Error('请输入有效的邮箱地址');
-    if (!password || password.length < 6) throw new Error('云端账号密码至少 6 位');
+  async function registerCloudAccount(username, password) {
+    const cleanName = String(username || '').trim();
+    if (!cleanName || cleanName.length < 2) throw new Error('用户名至少需要 2 个字符');
+    if (cleanName.length > 32) throw new Error('用户名请控制在 32 个字符以内');
+    if (!password || password.length < 6) throw new Error('密码至少需要 6 位');
+
+    const internalEmail = usernameToInternalEmail(cleanName);
 
     const res = await cloudFetch('/auth/v1/signup', {
       method: 'POST',
-      body: JSON.stringify({ email: cleanEmail, password })
+      body: JSON.stringify({
+        email: internalEmail,
+        password,
+        data: { username: cleanName }
+      })
     }, false);
 
     if (res && res.access_token && res.user) {
@@ -202,12 +275,13 @@
         refresh_token: res.refresh_token,
         user_id: res.user.id
       });
+      const displayName = (res.user.user_metadata && res.user.user_metadata.username) || cleanName;
       const session = {
         mode: 'cloud',
         accountId: 'cloud_' + res.user.id,
         cloudUserId: res.user.id,
-        displayName: cleanEmail.split('@')[0],
-        email: cleanEmail
+        displayName,
+        email: ''
       };
       global.QuizStorage.setActiveSession(session);
       return { session, needsEmailConfirm: false };
@@ -216,17 +290,19 @@
     return { session: null, needsEmailConfirm: true };
   }
 
-  async function loginCloudAccount(email, password) {
-    const cleanEmail = String(email || '').trim();
-    if (!cleanEmail || !password) throw new Error('请输入邮箱和密码');
+  async function loginCloudAccount(username, password) {
+    const cleanName = String(username || '').trim();
+    if (!cleanName || !password) throw new Error('请输入用户名和密码');
+
+    const internalEmail = usernameToInternalEmail(cleanName);
 
     const res = await cloudFetch('/auth/v1/token?grant_type=password', {
       method: 'POST',
-      body: JSON.stringify({ email: cleanEmail, password })
+      body: JSON.stringify({ email: internalEmail, password })
     }, false);
 
     if (!res || !res.access_token || !res.user) {
-      throw new Error('登录失败，请检查邮箱和密码');
+      throw new Error('用户名或密码错误，请重试');
     }
 
     saveCloudTokens({
@@ -235,12 +311,13 @@
       user_id: res.user.id
     });
 
+    const displayName = (res.user.user_metadata && res.user.user_metadata.username) || cleanName;
     const session = {
       mode: 'cloud',
       accountId: 'cloud_' + res.user.id,
       cloudUserId: res.user.id,
-      displayName: cleanEmail.split('@')[0],
-      email: cleanEmail
+      displayName,
+      email: ''
     };
     global.QuizStorage.setActiveSession(session);
     return session;
@@ -348,6 +425,8 @@ on public.user_quiz_data for delete to authenticated
 using ((select auth.uid()) = user_id);`;
 
   global.QuizAuthSync = {
+    sha256Hex,
+    usernameToInternalEmail,
     getCloudConfig,
     saveCloudConfig,
     isCloudConfigured,

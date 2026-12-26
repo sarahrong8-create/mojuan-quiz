@@ -33,7 +33,8 @@
 
 ### 2. 开启跨设备云端账号同步（可选，免费）
 1. 在 [Supabase](https://supabase.com/) 创建一个免费项目。
-2. 在 Supabase 控制台的 **SQL Editor** 中执行以下 SQL（开启严格行级安全 RLS，每个用户仅可读写自己的数据）：
+2. 在 Supabase 控制台的 **Authentication → Providers → Email** 中关闭 **Confirm email** 并保存（这样用户即可直接用「用户名 + 密码」免邮箱注册登录，不会触发免费版邮件频率限制）。
+3. 在 Supabase 控制台的 **SQL Editor** 中执行以下 SQL（开启严格行级安全 RLS，每个用户仅可读写自己的数据）：
 
 ```sql
 create table if not exists public.user_quiz_data (

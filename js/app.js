@@ -1256,7 +1256,7 @@
       if (state.session.mode === 'cloud') {
         tag.textContent = '云端同步账号';
         tag.className = 'tag-pill single';
-        $('profileSubText').textContent = (state.session.email || '') + ' · 刷题记录自动跨设备同步';
+        $('profileSubText').textContent = '刷题记录已关联云端，电脑与手机登录同一用户名自动同步';
         $('btnManualCloudSync').classList.remove('hidden');
       } else {
         tag.textContent = '本地账号';
@@ -1412,9 +1412,9 @@
 
     $('btnCloudRegister').addEventListener('click', async () => {
       try {
-        const res = await QuizAuthSync.registerCloudAccount($('cloudEmail').value, $('cloudPassword').value);
+        const res = await QuizAuthSync.registerCloudAccount($('cloudUsername').value, $('cloudPassword').value);
         if (res.needsEmailConfirm) {
-          showToast('注册成功！请先前往邮箱点击验证链接后再登录', 4500);
+          showToast('请先在 Supabase 后台 Authentication → Providers → Email 中关闭「Confirm email」，保存后再点注册即可秒登', 5500);
         } else if (res.session) {
           $('cloudPassword').value = '';
           // 把当前访客题库一并同步上去
@@ -1424,20 +1424,21 @@
           }
           await switchAccountSession(res.session, true);
           $('authModal').classList.add('hidden');
+          showToast(`欢迎，${res.session.displayName}！云端账号已注册并同步`);
         }
       } catch (err) {
-        showToast('云端注册失败：' + (err.message || err), 4000);
+        showToast('注册失败：' + (err.message || err), 4800);
       }
     });
 
     $('btnCloudLogin').addEventListener('click', async () => {
       try {
-        const session = await QuizAuthSync.loginCloudAccount($('cloudEmail').value, $('cloudPassword').value);
+        const session = await QuizAuthSync.loginCloudAccount($('cloudUsername').value, $('cloudPassword').value);
         $('cloudPassword').value = '';
         await switchAccountSession(session, true);
         $('authModal').classList.add('hidden');
       } catch (err) {
-        showToast('云端登录失败：' + (err.message || err), 4000);
+        showToast('登录失败：' + (err.message || err), 4200);
       }
     });
 

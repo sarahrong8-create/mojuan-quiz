@@ -511,19 +511,19 @@
 
           <!-- 云端账号表单 -->
           <div id="cloudAuthPane" class="auth-pane active">
-            <p class="muted small">连接免费的 Supabase 云端服务后，在电脑和手机用同一邮箱登录即可自动共享题库、进度、错题和收藏。</p>
+            <p class="muted small">使用「用户名 + 密码」登录（支持中文、英文或数字，无需填写邮箱），在电脑和手机登录同一账号即可自动共享题库、进度、错题和收藏。</p>
             <div class="cloud-status-banner" id="cloudConfigBanner"></div>
             <div class="form-group">
-              <label>邮箱</label>
-              <input type="email" id="cloudEmail" class="input full-width" placeholder="name@example.com" />
+              <label>用户名</label>
+              <input type="text" id="cloudUsername" class="input full-width" placeholder="输入你的名字或昵称（至少 2 个字符）" autocomplete="username" />
             </div>
             <div class="form-group">
               <label>密码</label>
-              <input type="password" id="cloudPassword" class="input full-width" placeholder="至少 6 位密码" />
+              <input type="password" id="cloudPassword" class="input full-width" placeholder="至少 6 位密码" autocomplete="current-password" />
             </div>
             <div class="auth-btn-row">
-              <button class="btn btn-primary" id="btnCloudLogin">云端登录</button>
-              <button class="btn btn-secondary" id="btnCloudRegister">注册云端账号</button>
+              <button class="btn btn-primary" id="btnCloudLogin">登录</button>
+              <button class="btn btn-secondary" id="btnCloudRegister">注册并登录</button>
             </div>
           </div>
         </div>
