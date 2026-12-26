@@ -11,13 +11,19 @@
   const CLOUD_CFG_KEY = 'mojuan_quiz_v1_cloud_cfg';
   const CLOUD_TOKENS_KEY = 'mojuan_quiz_v1_cloud_tokens';
 
-  // 可选从本地忽略文件 js/cloud-config.local.js 读取预置配置，未配置时默认留空（支持在界面内填写）
-  const DEFAULT_CLOUD_CONFIG = (global.__MOJUAN_CLOUD_CONFIG__ && typeof global.__MOJUAN_CLOUD_CONFIG__ === 'object')
+  // 默认云端同步配置（公开的 Project URL 与 Publishable Key，严格受 Postgres RLS 行级权限保护；
+  // 其他自部署用户可在页面「云端同步配置」中直接覆盖为自己的 Supabase 项目）
+  const FALLBACK_CLOUD_CONFIG = {
+    url: 'https://uftkmwsoituovokbvghv.supabase.co',
+    anonKey: 'sb_publishable_NoM_QQnV0AmHQzGpZXX06Q_xMCfdEZk'
+  };
+
+  const DEFAULT_CLOUD_CONFIG = (global.__MOJUAN_CLOUD_CONFIG__ && typeof global.__MOJUAN_CLOUD_CONFIG__ === 'object' && global.__MOJUAN_CLOUD_CONFIG__.url && global.__MOJUAN_CLOUD_CONFIG__.anonKey)
     ? {
         url: String(global.__MOJUAN_CLOUD_CONFIG__.url || '').trim().replace(/\/+$/, ''),
         anonKey: String(global.__MOJUAN_CLOUD_CONFIG__.anonKey || '').trim()
       }
-    : { url: '', anonKey: '' };
+    : FALLBACK_CLOUD_CONFIG;
 
   // 纯 JS 标准 SHA-256（兼容 file://、所有浏览器，保证不同设备对中文/英文用户名映射完全一致）
   function sha256Hex(str) {
