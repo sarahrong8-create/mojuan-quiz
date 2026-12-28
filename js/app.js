@@ -99,6 +99,54 @@
     }, durationMs || 2400);
   }
 
+  function ensureDeletedStore() {
+    if (!state.data.deleted || typeof state.data.deleted !== 'object') {
+      state.data.deleted = { wrongBook: {}, favorites: {}, banks: {} };
+    }
+    if (!state.data.deleted.wrongBook) state.data.deleted.wrongBook = {};
+    if (!state.data.deleted.favorites) state.data.deleted.favorites = {};
+    if (!state.data.deleted.banks) state.data.deleted.banks = {};
+    return state.data.deleted;
+  }
+
+  function addWrongQuestion(qId, bankId) {
+    const delMap = ensureDeletedStore().wrongBook;
+    const prev = state.data.wrongBook[qId];
+    const now = Math.max(Date.now(), (delMap[qId] || 0) + 1);
+    state.data.wrongBook[qId] = {
+      bankId,
+      wrongCount: (prev ? prev.wrongCount : 0) + 1,
+      lastWrongAt: now
+    };
+    delete delMap[qId];
+  }
+
+  function removeWrongQuestion(qId) {
+    const delMap = ensureDeletedStore().wrongBook;
+    const prev = state.data.wrongBook[qId];
+    const now = Math.max(Date.now(), (prev && prev.lastWrongAt ? prev.lastWrongAt : 0) + 1);
+    delete state.data.wrongBook[qId];
+    delMap[qId] = now;
+  }
+
+  function addFavoriteQuestion(qId, bankId) {
+    const delMap = ensureDeletedStore().favorites;
+    const now = Math.max(Date.now(), (delMap[qId] || 0) + 1);
+    state.data.favorites[qId] = {
+      bankId,
+      addedAt: now
+    };
+    delete delMap[qId];
+  }
+
+  function removeFavoriteQuestion(qId) {
+    const delMap = ensureDeletedStore().favorites;
+    const prev = state.data.favorites[qId];
+    const now = Math.max(Date.now(), (prev && prev.addedAt ? prev.addedAt : 0) + 1);
+    delete state.data.favorites[qId];
+    delMap[qId] = now;
+  }
+
   function persistData() {
     state.data = QuizStorage.saveData(state.data, state.session.accountId);
     updateNavBadges();
@@ -112,7 +160,12 @@
     if (dot) dot.classList.add('syncing');
     state.cloudSyncTimer = setTimeout(async () => {
       try {
-        state.data = await QuizAuthSync.syncCloudNow(state.data);
+        const merged = await QuizAuthSync.syncCloudNow(state.data);
+        state.data = QuizStorage.mergeAccountData(state.data, merged);
+        state.data = QuizStorage.saveData(state.data, state.session.accountId);
+        updateNavBadges();
+        if (state.view === 'wrong') renderWrongView();
+        else if (state.view === 'favorites') renderFavoritesView();
         if (dot) dot.classList.remove('syncing');
       } catch (err) {
         if (dot) dot.classList.remove('syncing');
@@ -864,17 +917,12 @@
       }
     }
 
-    // 自动记录错题 / 自动移出错题本
+    // 自动记录错题 / 自动移出错题本（开启开关后，无论从错题本还是原题库刷对，均自动移出）
     if (hasAnswer) {
       if (!rec.isCorrect) {
-        const prev = state.data.wrongBook[q.id];
-        state.data.wrongBook[q.id] = {
-          bankId: bid,
-          wrongCount: (prev ? prev.wrongCount : 0) + 1,
-          lastWrongAt: Date.now()
-        };
-      } else if (p.sourceType === 'wrong' && state.data.settings.autoRemoveWrong && state.data.wrongBook[q.id]) {
-        delete state.data.wrongBook[q.id];
+        addWrongQuestion(q.id, bid);
+      } else if (state.data.settings.autoRemoveWrong && state.data.wrongBook[q.id]) {
+        removeWrongQuestion(q.id);
         showToast('答对了！已自动移出错题本');
       }
     }
@@ -904,6 +952,7 @@
     let correctCnt = 0;
     let wrongCnt = 0;
     let unansCnt = 0;
+    let autoRemovedCnt = 0;
 
     for (const q of p.questions) {
       const hasAns = Array.isArray(q.answer) && q.answer.length > 0;
@@ -916,14 +965,13 @@
         rec.isCorrect = arraysEqualSorted(rec.selected, q.answer);
         if (rec.isCorrect) {
           correctCnt++;
+          if (state.data.settings.autoRemoveWrong && state.data.wrongBook[q.id]) {
+            removeWrongQuestion(q.id);
+            autoRemovedCnt++;
+          }
         } else {
           wrongCnt++;
-          const prev = state.data.wrongBook[q.id];
-          state.data.wrongBook[q.id] = {
-            bankId: q._bankId || p.bankId,
-            wrongCount: (prev ? prev.wrongCount : 0) + 1,
-            lastWrongAt: Date.now()
-          };
+          addWrongQuestion(q.id, q._bankId || p.bankId);
         }
       } else {
         rec.isCorrect = true;
@@ -935,10 +983,11 @@
     renderPracticeAll();
 
     const score = totalGradable ? Math.round((correctCnt / totalGradable) * 100) : 0;
+    const removedHint = autoRemovedCnt > 0 ? ` · ${autoRemovedCnt} 道已答对自动移出错题本` : '';
     $('examResultBody').innerHTML = `
       <div class="exam-score-hero">
         <div class="exam-score-number">${score}<span style="font-size:20px;font-weight:600"> 分</span></div>
-        <div class="exam-score-sub">用时 ${formatDuration(elapsedSec)} · 错题已自动收录至错题本</div>
+        <div class="exam-score-sub">用时 ${formatDuration(elapsedSec)} · 错题已自动收录至错题本${removedHint}</div>
       </div>
       <div class="exam-stat-grid">
         <div class="exam-stat-box">
@@ -980,13 +1029,10 @@
     const q = state.practice.questions[state.practice.currentIndex];
     if (!q) return;
     if (state.data.favorites[q.id]) {
-      delete state.data.favorites[q.id];
+      removeFavoriteQuestion(q.id);
       showToast('已取消收藏');
     } else {
-      state.data.favorites[q.id] = {
-        bankId: q._bankId || state.practice.bankId,
-        addedAt: Date.now()
-      };
+      addFavoriteQuestion(q.id, q._bankId || state.practice.bankId);
       showToast('已加入收藏夹 ★');
     }
     persistData();
@@ -1586,11 +1632,13 @@
       } else if (action === 'delete') {
         if (confirm(`确定要删除题库「${bank.title}」吗？该题库的进度和对应错题/收藏也会一并清理。`)) {
           const qIds = new Set(bank.questions.map(q => q.id));
+          const delBanks = ensureDeletedStore().banks;
+          delBanks[bankId] = Math.max(Date.now(), (bank.updatedAt || bank.createdAt || 0) + 1);
           state.data.banks = state.data.banks.filter(b => b.id !== bankId);
           delete state.data.progress[bankId];
           for (const qid of qIds) {
-            delete state.data.wrongBook[qid];
-            delete state.data.favorites[qid];
+            if (state.data.wrongBook[qid]) removeWrongQuestion(qid);
+            if (state.data.favorites[qid]) removeFavoriteQuestion(qid);
           }
           persistData();
           renderHome();
@@ -1620,6 +1668,7 @@
 
     $('chkShuffleOptions').addEventListener('change', e => {
       state.data.settings.shuffleOptions = e.target.checked;
+      state.data.settings.updatedAt = Date.now();
       state.practice.optionOrders = {};
       persistData();
       renderPracticeAll();
@@ -1659,7 +1708,7 @@
     $('btnRemoveFromWrong').addEventListener('click', () => {
       const q = state.practice.questions[state.practice.currentIndex];
       if (q && state.data.wrongBook[q.id]) {
-        delete state.data.wrongBook[q.id];
+        removeWrongQuestion(q.id);
         persistData();
         renderPracticeAll();
         showToast('已移出错题本 ✓');
@@ -1715,16 +1764,24 @@
     $('favBankFilter').addEventListener('change', renderFavoritesView);
     $('chkAutoRemoveWrong').addEventListener('change', e => {
       state.data.settings.autoRemoveWrong = e.target.checked;
+      state.data.settings.updatedAt = Date.now();
       persistData();
+      showToast(e.target.checked ? '已开启：答对自动移出错题本' : '已关闭：答对自动移出错题本');
     });
 
     $('btnPracticeWrong').addEventListener('click', () => startPracticeCollection('wrong', 'sequential'));
     $('btnClearWrong').addEventListener('click', () => {
+      const filter = $('wrongBankFilter').value || 'all';
       const entries = getFilteredWrongEntries();
-      if (!entries.length) return;
-      if (!confirm(`确定要清空当前筛选出的 ${entries.length} 道错题吗？`)) return;
-      for (const e of entries) {
-        delete state.data.wrongBook[e.question.id];
+      const allKeys = filter === 'all' ? Object.keys(state.data.wrongBook || {}) : entries.map(e => e.question.id);
+      if (!allKeys.length) {
+        showToast('当前没有可清空的错题');
+        return;
+      }
+      const displayCount = entries.length || allKeys.length;
+      if (!confirm(`确定要清空当前筛选出的 ${displayCount} 道错题吗？`)) return;
+      for (const qid of allKeys) {
+        removeWrongQuestion(qid);
       }
       persistData();
       renderWrongView();
@@ -1740,12 +1797,12 @@
       const act = btn.dataset.caction;
       const qid = btn.dataset.qid;
       if (act === 'remove-wrong') {
-        delete state.data.wrongBook[qid];
+        removeWrongQuestion(qid);
         persistData();
         renderWrongView();
         showToast('已移出错题本');
       } else if (act === 'remove-fav') {
-        delete state.data.favorites[qid];
+        removeFavoriteQuestion(qid);
         persistData();
         renderFavoritesView();
         showToast('已取消收藏');
